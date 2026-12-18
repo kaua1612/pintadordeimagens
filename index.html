@@ -1,0 +1,716 @@
+<title>Foto Turtle</title>
+<meta name="claude:search" content="Ferramenta para repintar qualquer foto com pontos e traços finos, como um desenho feito pelo Turtle do Python. O site mede o seu computador, escolhe sozinho o maior nível de detalhe que ele aguenta e pinta aos poucos num canvas. Ao terminar, dá para baixar o resultado em PNG. Também conhecido como conversor de foto em pintura pontilhista.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: cabeçalho no topo; coluna de controles à esquerda, palco da pintura à direita (palco primeiro no celular). */
+  :root {
+    --bg: #edf1ef;
+    --surface: #f8faf9;
+    --fg: #17231f;
+    --muted: #5a6962;
+    --line: #cdd7d2;
+    --accent: #1d6b51;
+    --accent-fg: #ffffff;
+    --accent-soft: #dcebe4;
+    --warn: #a84d17;
+    --stage: #1a1f1d;
+    --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0e1512; --surface: #161f1b; --fg: #e5eee9; --muted: #92a39b; --line: #29372f;
+      --accent: #5fcf9f; --accent-fg: #072016; --accent-soft: #1b2f27; --warn: #f0a266; --stage: #0a0f0d;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1512; --surface: #161f1b; --fg: #e5eee9; --muted: #92a39b; --line: #29372f;
+    --accent: #5fcf9f; --accent-fg: #072016; --accent-soft: #1b2f27; --warn: #f0a266; --stage: #0a0f0d;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.5;
+    padding-block: 20px 40px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .app {
+    max-width: 1240px;
+    margin: 0 auto;
+    display: grid;
+    gap: 20px 28px;
+    grid-template-columns: minmax(0, 350px) minmax(0, 1fr);
+    grid-template-areas: "head head" "controls stage";
+    align-items: start;
+  }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "stage" "controls"; }
+  }
+
+  header { grid-area: head; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .mark { width: 44px; height: 44px; flex: none; color: var(--accent); }
+  h1 {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: clamp(28px, 5vw, 40px);
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    margin: 0;
+    text-wrap: balance;
+  }
+  .tagline { margin: 2px 0 0; color: var(--muted); max-width: 60ch; }
+  .head-text { min-width: 0; flex: 1 1 280px; }
+
+  .controls { grid-area: controls; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .stage { grid-area: stage; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  .label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 10px;
+    font-weight: 500;
+  }
+
+  .drop {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+    width: 100%;
+    border: 1.5px dashed var(--line);
+    border-radius: 8px;
+    padding: 14px;
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop strong { font-weight: 600; }
+  .drop span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  dl.specs { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
+  dl.specs dt { color: var(--muted); }
+  dl.specs dd { margin: 0; font-family: var(--font-mono); font-size: 12.5px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+  .field:first-of-type { margin-top: 0; }
+  .field label, .field .fl { font-size: 13px; font-weight: 500; display: flex; justify-content: space-between; gap: 10px; }
+  .field output { font-family: var(--font-mono); font-size: 12.5px; color: var(--accent); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select {
+    width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--fg);
+  }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg label { display: block; cursor: pointer; }
+  .seg input { position: absolute; opacity: 0; pointer-events: none; }
+  .seg span { display: block; text-align: center; padding: 8px 6px; font-size: 13px; font-weight: 500; }
+  .seg input:checked + span { background: var(--accent); color: var(--accent-fg); }
+  .seg input:focus-visible + span { outline: 2px solid var(--fg); outline-offset: -2px; }
+  .check { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 13px; cursor: pointer; }
+  .check input { margin-top: 3px; accent-color: var(--accent); }
+
+  .plan {
+    margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--accent-soft);
+    font-size: 13px; color: var(--fg);
+  }
+  .plan b { font-family: var(--font-mono); font-weight: 500; }
+
+  button.btn {
+    font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer;
+  }
+  button.btn:hover:not(:disabled) { border-color: var(--accent); }
+  button.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button.btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
+  button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions .btn { flex: 1 1 auto; }
+
+  .frame {
+    position: relative; background: var(--stage); border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--line); display: grid;
+  }
+  .frame canvas { grid-area: 1 / 1; width: 100%; height: auto; display: block; max-width: 100%; }
+  .chip {
+    position: absolute; left: 10px; top: 10px; font-family: var(--font-mono); font-size: 11px;
+    background: rgba(10, 15, 13, 0.72); color: #e8f1ec; padding: 4px 8px; border-radius: 6px; letter-spacing: 0.03em;
+  }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.12s linear; }
+  .status { font-size: 13px; color: var(--muted); min-height: 1.5em; font-variant-numeric: tabular-nums; }
+  .status b { color: var(--fg); font-weight: 600; }
+  .hint { font-size: 13px; color: var(--warn); margin: 0; }
+  .note { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>
+
+<div class="app">
+  <header>
+    <svg class="mark" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M8 38 L8 14 L22 14 L22 30 L34 30 L34 20 L40 20"/>
+      <circle cx="40" cy="20" r="3.6" fill="currentColor"/>
+    </svg>
+    <div class="head-text">
+      <h1>Foto Turtle</h1>
+      <p class="tagline">Envie uma foto. O site mede o seu computador, escolhe o maior detalhe que ele aguenta e repinta tudo com pontos e traços finos.</p>
+    </div>
+  </header>
+
+  <section class="stage" aria-label="Pintura">
+    <div class="frame" id="frame">
+      <canvas id="orig" hidden aria-label="Foto original"></canvas>
+      <canvas id="paint" width="1200" height="800" aria-label="Pintura em andamento"></canvas>
+      <div class="chip" id="chip">Imagem de exemplo</div>
+    </div>
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="barwrap"><i id="bar"></i></div>
+    <div class="status" id="status" aria-live="polite">Preparando...</div>
+    <div class="actions">
+      <button class="btn primary" id="btnDownload" disabled>Baixar PNG</button>
+      <button class="btn" id="btnCompare" aria-pressed="false" disabled>Comparar com a original</button>
+    </div>
+    <p class="hint" id="dlHint" hidden></p>
+  </section>
+
+  <section class="controls" aria-label="Controles">
+    <div class="panel">
+      <p class="label">1 · Sua foto</p>
+      <button class="drop" id="drop" type="button">
+        <strong>Escolher foto ou soltar aqui</strong>
+        <span id="fileName">Usando a imagem de exemplo. JPG, PNG, WEBP e GIF funcionam.</span>
+      </button>
+      <input type="file" id="file" accept="image/*">
+    </div>
+
+    <div class="panel">
+      <p class="label">2 · Seu computador</p>
+      <dl class="specs" id="specs">
+        <dt>Sistema</dt><dd id="sOS">...</dd>
+        <dt>Navegador</dt><dd id="sBrowser">...</dd>
+        <dt>Núcleos</dt><dd id="sCores">...</dd>
+        <dt>Memória</dt><dd id="sMem">...</dd>
+        <dt>Tela</dt><dd id="sScreen">...</dd>
+        <dt>Vídeo</dt><dd id="sGpu">...</dd>
+        <dt>Velocidade</dt><dd id="sSpeed">medindo...</dd>
+      </dl>
+      <p class="note">A velocidade vem de um teste real: o site pinta alguns milhares de pontos e traços de teste e cronometra.</p>
+    </div>
+
+    <div class="panel">
+      <p class="label">3 · Detalhe</p>
+      <div class="field">
+        <span class="fl" id="modeLbl">Como escolher</span>
+        <div class="seg" role="radiogroup" aria-labelledby="modeLbl">
+          <label><input type="radio" name="mode" value="auto" id="modeAuto" checked><span>Automático</span></label>
+          <label><input type="radio" name="mode" value="manual" id="modeManual"><span>Manual</span></label>
+        </div>
+      </div>
+      <div id="autoBox">
+        <div class="field">
+          <label for="target">Tempo que aceito esperar <output id="targetOut">40 s</output></label>
+          <input type="range" id="target" min="0" max="120" step="5" value="40">
+        </div>
+      </div>
+      <div id="manualBox" hidden>
+        <div class="field">
+          <label for="width">Detalhe (pixels no lado maior)</label>
+          <select id="width">
+            <option value="96">96 · rápido e abstrato</option>
+            <option value="160">160</option>
+            <option value="256">256</option>
+            <option value="384">384</option>
+            <option value="512" selected>512</option>
+            <option value="768">768</option>
+            <option value="1024">1024 · máximo</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fur">Traços de pelo <output id="furOut">0,30</output></label>
+          <input type="range" id="fur" min="0" max="0.6" step="0.02" value="0.3">
+        </div>
+      </div>
+      <label class="check" for="slow">
+        <input type="checkbox" id="slow">
+        <span>Câmera lenta: espalha a pintura por cerca de 25 s para você assistir</span>
+      </label>
+      <p class="plan" id="plan">Calculando...</p>
+    </div>
+
+    <div class="actions">
+      <button class="btn primary" id="btnPaint" disabled>Pintar</button>
+      <button class="btn" id="btnStop" disabled>Parar</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const TAU = Math.PI * 2;
+  const nf = new Intl.NumberFormat("pt-BR");
+
+  // Níveis de detalhe, do melhor ao mais simples: [pixels no lado maior, traços por pixel]
+  const CANDS = [[1024, .30], [768, .30], [640, .30], [512, .30], [384, .28], [320, .28],
+                 [256, .28], [192, .22], [160, .16], [128, .10], [96, 0]];
+  // Camadas de pintura: passo na grade da foto, raio da média de cor, tamanho do ponto (em passos)
+  const LAYERS = [{ step: 3, rad: 2, k: 1.7 }, { step: 2, rad: 1, k: 1.5 }, { step: 1, rad: 0, k: 1.4 }];
+  const SLOW_SECONDS = 25;
+
+  const paint = $("paint"), pctx = paint.getContext("2d");
+  const orig = $("orig"), octx = orig.getContext("2d");
+
+  const S = { src: null, w0: 0, h0: 0, name: "exemplo", demo: true, pc: null, bench: null, job: null, blob: null, dl: null, dlResolved: false };
+
+  // ---------------------------------------------------------------- seu PC
+  function detectPC() {
+    const ua = navigator.userAgent || "";
+    const uad = navigator.userAgentData;
+    const os = (uad && uad.platform) ||
+      (/Windows/.test(ua) ? "Windows" : /Android/.test(ua) ? "Android" : /iPhone|iPad|iPod/.test(ua) ? "iOS" :
+        /Mac/.test(ua) ? "macOS" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "Desconhecido");
+    const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" :
+      /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Desconhecido";
+    let gpu = "";
+    try {
+      const c = document.createElement("canvas");
+      const gl = c.getContext("webgl");
+      const ext = gl && gl.getExtension("WEBGL_debug_renderer_info");
+      if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "");
+    } catch (e) { /* o navegador pode esconder */ }
+    const dpr = window.devicePixelRatio || 1;
+    return {
+      os, browser, gpu,
+      cores: navigator.hardwareConcurrency || 0,
+      mem: navigator.deviceMemory || 0,
+      screen: Math.round(screen.width * dpr) + " × " + Math.round(screen.height * dpr),
+    };
+  }
+
+  function showPC(pc) {
+    $("sOS").textContent = pc.os;
+    $("sBrowser").textContent = pc.browser;
+    $("sCores").textContent = pc.cores ? String(pc.cores) : "não informado";
+    $("sMem").textContent = pc.mem ? (pc.mem >= 8 ? "8 GB ou mais" : "cerca de " + pc.mem + " GB") : "não informado";
+    $("sScreen").textContent = pc.screen;
+    $("sGpu").textContent = pc.gpu ? pc.gpu.replace(/ANGLE \((.*)\)/, "$1").slice(0, 70) : "não informado";
+  }
+
+  // Mede quanto o canvas deste PC aguenta: pontos/s, traços/s e leituras de pixel
+  function runBench() {
+    const c = document.createElement("canvas");
+    c.width = 1400; c.height = 1000;
+    const g = c.getContext("2d");
+    let seed = 7;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const flush = () => g.getImageData(0, 0, 1, 1);
+    function timed(fn, minMs) {
+      let n = 0;
+      const t0 = performance.now();
+      let el = 0;
+      do { fn(400); n += 400; el = performance.now() - t0; } while (el < minMs && n < 400000);
+      flush();
+      el = performance.now() - t0;
+      return el / 1000 / n;
+    }
+    const tDot = timed((m) => {
+      for (let i = 0; i < m; i++) {
+        g.fillStyle = "rgb(" + ((rnd() * 255) | 0) + "," + ((rnd() * 255) | 0) + "," + ((rnd() * 255) | 0) + ")";
+        g.beginPath(); g.arc(rnd() * 1400, rnd() * 1000, 3 + rnd() * 6, 0, TAU); g.fill();
+      }
+    }, 140);
+    g.clearRect(0, 0, 1400, 1000);
+    g.lineWidth = 1.2;
+    const tStroke = timed((m) => {
+      for (let i = 0; i < m; i++) {
+        const x = rnd() * 1400, y = rnd() * 1000;
+        g.strokeStyle = "rgb(" + ((rnd() * 255) | 0) + "," + ((rnd() * 255) | 0) + "," + ((rnd() * 255) | 0) + ")";
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + rnd() * 12 - 6, y + rnd() * 12 - 6); g.stroke();
+      }
+    }, 120);
+    const buf = new Uint8ClampedArray(1 << 20);
+    for (let i = 0; i < buf.length; i += 997) buf[i] = i & 255;
+    let sink = 0;
+    const tLook = timed((m) => {
+      let s = 0;
+      for (let i = 0; i < m * 50; i++) s += buf[(i * 7919) & 1048575];
+      sink += s;
+    }, 60) / 50;
+    if (sink < 0) console.log(sink);
+    return { tDot, tStroke, tLook };
+  }
+
+  // ---------------------------------------------------------------- plano de desenho
+  function plan(L, tracos) {
+    const b = S.bench;
+    const k = L / Math.max(S.w0, S.h0);
+    const iw = Math.max(1, Math.round(S.w0 * k)), ih = Math.max(1, Math.round(S.h0 * k));
+    const phases = LAYERS.map((l) => {
+      const cw = Math.floor(iw / l.step) + 1, ch = Math.floor(ih / l.step) + 1;
+      const look = (2 * l.rad + 1) ** 2 + 3;
+      return { ...l, cw, ch, n: cw * ch, cost: b.tDot + look * b.tLook };
+    });
+    const nStr = (iw >= 4 && ih >= 4) ? Math.round(iw * ih * tracos) : 0;
+    const strokeCost = b.tStroke + 10 * b.tLook;
+    const total = phases.reduce((s, p) => s + p.n * p.cost, 0) + nStr * strokeCost;
+    const items = phases.reduce((s, p) => s + p.n, 0) + nStr;
+    return { L, tracos, iw, ih, phases, nStr, strokeCost, total, items, est: total * 1.3 + 0.2 };
+  }
+
+  function pickPlan() {
+    const dim = Math.max(S.w0, S.h0);
+    if ($("modeManual").checked) {
+      const L = Math.min(+$("width").value, dim);
+      return plan(Math.max(8, L), +$("fur").value);
+    }
+    let list = CANDS.filter((c) => c[0] < dim);
+    if (dim <= 1024) list.unshift([dim, .30]);
+    if (S.pc.mem && S.pc.mem <= 2) { const cut = list.filter((c) => c[0] <= 384); list = cut.length ? cut : list.slice(-1); }
+    const alvo = +$("target").value;
+    let chosen = list[list.length - 1];
+    for (const c of list) {
+      if (alvo === 0 || plan(c[0], c[1]).est <= alvo) { chosen = c; break; }
+    }
+    return plan(Math.max(8, chosen[0]), chosen[1]);
+  }
+
+  const fmtSec = (s) => s < 1 ? "menos de 1 s" : s < 90 ? "cerca de " + Math.round(s) + " s" : "cerca de " + Math.round(s / 60) + " min";
+
+  function updatePreview() {
+    if (!S.bench || !S.src) return;
+    const P = pickPlan();
+    const slow = $("slow").checked;
+    $("plan").innerHTML = "Escolha para este PC: <b>" + P.L + " px</b> de detalhe e <b>" +
+      P.tracos.toFixed(2).replace(".", ",") + "</b> traços por pixel. Previsão: <b>" +
+      (slow ? "cerca de " + SLOW_SECONDS + " s (câmera lenta)" : fmtSec(P.est)) + "</b>.";
+  }
+
+  // ---------------------------------------------------------------- foto de entrada
+  function downscale(src, w, h) {
+    // reduz em etapas de 2x para a média de cor ficar boa mesmo em fotos enormes
+    let cur = src, cw = S.w0, ch = S.h0;
+    while (cw / 2 >= w && ch / 2 >= h) {
+      const nw = Math.max(w, Math.floor(cw / 2)), nh = Math.max(h, Math.floor(ch / 2));
+      const c = document.createElement("canvas"); c.width = nw; c.height = nh;
+      const g = c.getContext("2d");
+      g.imageSmoothingQuality = "high";
+      g.fillStyle = "#fff"; g.fillRect(0, 0, nw, nh);
+      g.drawImage(cur, 0, 0, nw, nh);
+      cur = c; cw = nw; ch = nh;
+    }
+    const out = document.createElement("canvas"); out.width = w; out.height = h;
+    const g = out.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+    g.drawImage(cur, 0, 0, w, h);
+    return g.getImageData(0, 0, w, h).data;
+  }
+
+  function makeDemo() {
+    const W = 1200, H = 800;
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    const sky = g.createLinearGradient(0, 0, 0, H * 0.7);
+    sky.addColorStop(0, "#14224f"); sky.addColorStop(.45, "#8a3f86"); sky.addColorStop(.8, "#f08a5d"); sky.addColorStop(1, "#ffd08a");
+    g.fillStyle = sky; g.fillRect(0, 0, W, H);
+    const sun = g.createRadialGradient(760, 470, 10, 760, 470, 300);
+    sun.addColorStop(0, "rgba(255,244,214,1)"); sun.addColorStop(.18, "rgba(255,214,150,.95)"); sun.addColorStop(1, "rgba(255,160,100,0)");
+    g.fillStyle = sun; g.fillRect(0, 0, W, H);
+    const ridge = (base, amp, f1, f2, color, ph) => {
+      g.fillStyle = color; g.beginPath(); g.moveTo(0, H);
+      for (let x = 0; x <= W; x += 6) {
+        const y = base - amp * (0.55 * Math.sin(x * f1 + ph) + 0.3 * Math.sin(x * f2 + ph * 2.3) + 0.15 * Math.sin(x * f2 * 3.1 + ph));
+        g.lineTo(x, y);
+      }
+      g.lineTo(W, H); g.closePath(); g.fill();
+    };
+    ridge(500, 70, 0.0052, 0.013, "#5b3a6e", 1.2);
+    ridge(560, 60, 0.0071, 0.017, "#3a2a5a", 3.4);
+    ridge(610, 45, 0.0098, 0.021, "#1f1b3d", 5.1);
+    const lake = g.createLinearGradient(0, 600, 0, H);
+    lake.addColorStop(0, "#f2a46a"); lake.addColorStop(.35, "#7b4a86"); lake.addColorStop(1, "#141a3a");
+    g.fillStyle = lake; g.fillRect(0, 640, W, H - 640);
+    for (let i = 0; i < 70; i++) {
+      const y = 645 + i * 2.2, w = 240 - i * 2.6;
+      g.fillStyle = "rgba(255," + (200 - i) + ",140," + (0.5 - i * 0.006) + ")";
+      g.fillRect(760 - w / 2 + Math.sin(i * 1.7) * 18, y, Math.max(8, w), 1.6);
+    }
+    return c;
+  }
+
+  function setSource(src, w, h, name, demo) {
+    S.src = src; S.w0 = w; S.h0 = h; S.name = name; S.demo = demo;
+    $("chip").hidden = !demo;
+    $("fileName").textContent = demo ? "Usando a imagem de exemplo. JPG, PNG, WEBP e GIF funcionam." : name + " · " + w + " × " + h;
+    updatePreview();
+  }
+
+  async function loadFile(file) {
+    if (!file || !/^image\//.test(file.type || "image/")) return;
+    $("status").textContent = "Abrindo a foto...";
+    try {
+      let bmp;
+      if (window.createImageBitmap) bmp = await createImageBitmap(file);
+      else {
+        const url = URL.createObjectURL(file);
+        bmp = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = url; });
+      }
+      const w = bmp.width || bmp.naturalWidth, h = bmp.height || bmp.naturalHeight;
+      setSource(bmp, w, h, file.name, false);
+      start();
+    } catch (e) {
+      $("status").textContent = "Não consegui abrir esse arquivo. Tente outra foto (JPG, PNG, WEBP ou GIF).";
+    }
+  }
+
+  // ---------------------------------------------------------------- pintura
+  function mulberry(a) {
+    return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  function shuffled(n, rnd) {
+    const a = new Uint32Array(n);
+    for (let i = 0; i < n; i++) a[i] = i;
+    for (let i = n - 1; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; const t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+
+  function start() {
+    if (!S.src || !S.bench) return;
+    cancel(true);
+    const P = pickPlan();
+    const OUT = Math.max(900, Math.min(2400, Math.round(P.L * 2.2)));
+    const sc = OUT / Math.max(P.iw, P.ih);
+    paint.width = Math.round(P.iw * sc); paint.height = Math.round(P.ih * sc);
+    orig.width = paint.width; orig.height = paint.height;
+    octx.imageSmoothingQuality = "high";
+    octx.fillStyle = "#fff"; octx.fillRect(0, 0, orig.width, orig.height);
+    octx.drawImage(S.src, 0, 0, orig.width, orig.height);
+    pctx.fillStyle = "#151a18"; pctx.fillRect(0, 0, paint.width, paint.height);
+    const data = downscale(S.src, P.iw, P.ih);
+    const rnd = mulberry(3);
+    S.blob = null;
+    S.job = {
+      P, data, sc, rnd, phase: 0, i: 0, order: shuffled(P.phases[0].n, rnd),
+      cost: 0, budget: 8, last: 0, t0: performance.now(), slow: $("slow").checked,
+      finished: false, running: true,
+    };
+    S.job.perFrame = Math.max(30, Math.ceil(P.items / (SLOW_SECONDS * 60)));
+    S.job.totalCost = Math.max(1e-9, P.total);
+    $("chip").hidden = !S.demo;
+    $("btnPaint").disabled = false; $("btnStop").disabled = false;
+    $("btnDownload").disabled = true; $("btnCompare").disabled = true;
+    setCompare(false);
+    $("dlHint").hidden = true;
+    requestAnimationFrame(frame);
+  }
+
+  function frame(now) {
+    const J = S.job;
+    if (!J || !J.running) return;
+    if (J.last) {
+      const fs = now - J.last;
+      if (fs > 26) J.budget = Math.max(3, J.budget * 0.8);
+      else if (fs < 19) J.budget = Math.min(12, J.budget * 1.1);
+    }
+    J.last = now;
+    const end = performance.now() + J.budget;
+    let did = 0;
+    const cap = J.slow ? J.perFrame : Infinity;
+    while (!J.finished) {
+      const ph = J.phase < 3 ? J.P.phases[J.phase] : null;
+      const left = (ph ? ph.n : J.P.nStr) - J.i;
+      const n = Math.min(48, left, cap - did);
+      if (n > 0) {
+        if (ph) dots(J, ph, n); else strokes(J, n);
+        J.i += n; did += n;
+        J.cost += n * (ph ? ph.cost : J.P.strokeCost);
+      }
+      if (J.i >= (ph ? ph.n : J.P.nStr)) {
+        J.phase++; J.i = 0;
+        if (J.phase < 3) J.order = shuffled(J.P.phases[J.phase].n, J.rnd);
+        else if (J.phase > 3 || J.P.nStr === 0) { J.finished = true; break; }
+      }
+      if (performance.now() >= end || did >= cap) break;
+    }
+    progressUI(J);
+    if (J.finished) finish(J); else requestAnimationFrame(frame);
+  }
+
+  function dots(J, ph, n) {
+    const { data, sc } = J, { iw, ih } = J.P, g = pctx;
+    const { step, rad, cw, k } = ph;
+    const d = step * sc * k, r = d / 2;
+    for (let q = 0; q < n; q++) {
+      const idx = J.order[J.i + q];
+      const x = (idx % cw) * step, y = ((idx / cw) | 0) * step;
+      let tr = 0, tg = 0, tb = 0, cnt = 0;
+      for (let yy = y - rad; yy <= y + rad; yy++) {
+        const cy = yy < 0 ? 0 : yy >= ih ? ih - 1 : yy;
+        for (let xx = x - rad; xx <= x + rad; xx++) {
+          const cx = xx < 0 ? 0 : xx >= iw ? iw - 1 : xx;
+          const i = (cy * iw + cx) * 4;
+          tr += data[i]; tg += data[i + 1]; tb += data[i + 2]; cnt++;
+        }
+      }
+      g.fillStyle = "rgb(" + ((tr / cnt) | 0) + "," + ((tg / cnt) | 0) + "," + ((tb / cnt) | 0) + ")";
+      g.beginPath(); g.arc((x + .5) * sc, (y + .5) * sc, r, 0, TAU); g.fill();
+    }
+  }
+
+  function strokes(J, n) {
+    const { data, sc, rnd } = J, { iw, ih } = J.P, g = pctx;
+    g.lineWidth = Math.max(1, sc * 0.25);
+    g.lineCap = "round";
+    const lum = (i) => .3 * data[i] + .59 * data[i + 1] + .11 * data[i + 2];
+    for (let q = 0; q < n; q++) {
+      const x = 1 + rnd() * (iw - 3), y = 1 + rnd() * (ih - 3);
+      const i = ((y | 0) * iw + (x | 0)) * 4;
+      const gx = lum(i + 4) - lum(i - 4), gy = lum(i + iw * 4) - lum(i - iw * 4);
+      const ang = (Math.abs(gx) + Math.abs(gy) < 6) ? rnd() * TAU : Math.atan2(gx, -gy) + (rnd() - .5) * 0.7;
+      const j = rnd() * 16 - 8, len = (0.7 + rnd() * 1.2) * sc;
+      const R = Math.max(0, Math.min(255, data[i] + j)) | 0, G = Math.max(0, Math.min(255, data[i + 1] + j)) | 0, B = Math.max(0, Math.min(255, data[i + 2] + j)) | 0;
+      g.strokeStyle = "rgb(" + R + "," + G + "," + B + ")";
+      g.beginPath(); g.moveTo(x * sc, y * sc); g.lineTo(x * sc + len * Math.cos(ang), y * sc + len * Math.sin(ang)); g.stroke();
+    }
+  }
+
+  function progressUI(J) {
+    const p = J.finished ? 1 : Math.min(.99, J.cost / J.totalCost);
+    $("bar").style.width = (p * 100).toFixed(1) + "%";
+    $("barwrap").setAttribute("aria-valuenow", String(Math.round(p * 100)));
+    if (J.finished) return;
+    const el = (performance.now() - J.t0) / 1000;
+    const eta = p > .03 ? el * (1 - p) / p : null;
+    $("status").innerHTML = "Pintando <b>" + Math.round(p * 100) + "%</b>" + (eta !== null ? " · faltam " + fmtSec(eta).replace("cerca de ", "~") : "") +
+      " · " + nf.format(Math.round(J.P.items * p)) + " pinceladas";
+  }
+
+  function finish(J) {
+    J.running = false;
+    const el = (performance.now() - J.t0) / 1000;
+    $("bar").style.width = "100%";
+    $("status").innerHTML = "Pronto em <b>" + el.toFixed(1).replace(".", ",") + " s</b> · " + J.P.L + " px de detalhe · " +
+      nf.format(J.P.items) + " pinceladas · " + paint.width + " × " + paint.height + " px";
+    $("btnStop").disabled = true;
+    prepareBlob();
+  }
+
+  function cancel(silent) {
+    if (S.job && S.job.running) { S.job.running = false; if (!silent) { prepareBlob(); $("btnStop").disabled = true; $("status").textContent = "Pintura parada. O que já foi pintado pode ser baixado."; } }
+  }
+
+  function prepareBlob() {
+    paint.toBlob((b) => {
+      S.blob = b;
+      $("btnDownload").disabled = !b;
+      $("btnCompare").disabled = false;
+      if (b) $("btnDownload").textContent = "Baixar PNG (" + paint.width + " × " + paint.height + ")";
+    }, "image/png");
+  }
+
+  function setCompare(on) {
+    orig.hidden = !on;
+    $("btnCompare").setAttribute("aria-pressed", String(on));
+    $("btnCompare").textContent = on ? "Ver a pintura" : "Comparar com a original";
+    // a original fica por cima da pintura enquanto ligada
+    orig.style.zIndex = on ? "2" : "";
+    orig.style.position = on ? "relative" : "";
+  }
+
+  // ---------------------------------------------------------------- download
+  async function download() {
+    if (!S.blob) return;
+    const hint = $("dlHint");
+    hint.hidden = true;
+    if (!S.dl) {
+      // Aberto direto no navegador (fora do Claude): download normal por link
+      const nome = (S.demo ? "exemplo" : S.name.replace(/\.[^.]+$/, "")).replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "foto";
+      const url = URL.createObjectURL(S.blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = nome + "-turtle.png";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      return;
+    }
+    const base = (S.demo ? "exemplo" : S.name.replace(/\.[^.]+$/, "")).replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60) || "foto";
+    try {
+      await S.dl.save({ filename: base + "-turtle.png", data: S.blob });
+      $("status").innerHTML += " · <b>salvo</b>";
+    } catch (e) {
+      const code = e && e.code;
+      hint.textContent = code === "declined" ? "Download cancelado." :
+        code === "rate_limited" ? "Espere um instante e tente de novo." :
+        "Não consegui baixar por aqui. Clique com o botão direito na pintura e escolha Salvar imagem como.";
+      hint.hidden = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- ligações
+  function wire() {
+    const drop = $("drop"), file = $("file");
+    drop.addEventListener("click", () => file.click());
+    file.addEventListener("change", () => loadFile(file.files && file.files[0]));
+    ["dragenter", "dragover"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+    document.addEventListener("drop", (e) => { const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+    document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", () => {
+      const manual = $("modeManual").checked;
+      $("autoBox").hidden = manual; $("manualBox").hidden = !manual;
+      updatePreview();
+    }));
+    $("target").addEventListener("input", () => {
+      const v = +$("target").value;
+      $("targetOut").textContent = v === 0 ? "sem limite" : v + " s";
+      updatePreview();
+    });
+    $("width").addEventListener("change", updatePreview);
+    $("fur").addEventListener("input", () => { $("furOut").textContent = (+$("fur").value).toFixed(2).replace(".", ","); updatePreview(); });
+    $("slow").addEventListener("change", updatePreview);
+    $("btnPaint").addEventListener("click", start);
+    $("btnStop").addEventListener("click", () => cancel(false));
+    $("btnDownload").addEventListener("click", download);
+    $("btnCompare").addEventListener("click", () => setCompare(orig.hidden));
+  }
+
+  async function init() {
+    wire();
+    S.pc = detectPC();
+    showPC(S.pc);
+    const demo = makeDemo();
+    setSource(demo, demo.width, demo.height, "exemplo", true);
+    $("status").textContent = "Medindo a velocidade do seu PC...";
+    // deixa a primeira tela aparecer antes do teste de velocidade
+    await new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 30)));
+    S.bench = runBench();
+    const ps = Math.round(1 / S.bench.tDot), ts = Math.round(1 / S.bench.tStroke);
+    $("sSpeed").textContent = nf.format(ps) + " pontos/s · " + nf.format(ts) + " traços/s";
+    updatePreview();
+    $("btnPaint").disabled = false;
+    start();
+    try {
+      if (window.claude && window.claude.use) S.dl = await window.claude.use("downloads");
+    } catch (e) { S.dl = null; }
+    S.dlResolved = true;
+  }
+  init();
+})();
+</script>
